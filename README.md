@@ -13,9 +13,7 @@ This repository contains the reference code for the paper **Sparser, Faster, Lig
 
 ## Installation
 
-The repository expects a CUDA 13.0+ environment. The TwELL D2T kernels also
-need a [MathDx](https://developer.nvidia.com/mathdx) 26.10+ package; set
-`MATHDX_HOME` to its root (see `custom_models/twell_modules/README.md`):
+With the default settings, the installation script requires Python 3.12 with CUDA 12.8 on Hopper (e.g., H100) and CUDA 13.0 on newer Blackwell and Rubin GPUs, supported via [cuBLASDx](https://docs.nvidia.com/cuda/cublasdx/) and [MathDx](https://docs.nvidia.com/mathdx/):
 
 ```bash
 git clone https://github.com/SakanaAI/sparser-faster-llms.git
@@ -26,6 +24,8 @@ bash scripts/install.sh
 # source .venv/bin/activate
 # bash scripts/install.sh --uv
 ```
+
+It's also possible to use CUDA 13.0 with cuBLASDx on Hopper via `bash scripts/install.sh --backend cublasdx`.
 
 ## Repo Structure
 
@@ -73,6 +73,14 @@ python benchmark_inference.py \
   --reps 500 \
   --warmup-reps 5 \
   --out-csv results/benchmark_inference/SparseLM1.5B.csv
+```
+
+By default, the dense-to-TwELL projection uses our pure CUDA kernel on Hopper and cuBLASDx on newer GPUs. If you installed a cuBLASDx/CUDA 13.0 environment on Hopper, you can also select `--backend cublasdx`.
+
+```bash
+python benchmark_inference.py \
+  --model-path SakanaAI/SparseLM1.5B \
+  --backend cublasdx
 ```
 
 We provide two implementations of the TwELL kernels: the default `twell` implementation, and a `twell-flex` variant that is expected to be slightly faster in cases of non-uniform sparsity patterns (differences are still expected to be only less than 0.1% overall). You can enable the `twell-flex` variant with the `--flex-kernels` flag, e.g.:

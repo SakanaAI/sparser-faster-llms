@@ -11,11 +11,7 @@ from sparse_ops_loader import load_sparse_ops
 load_sparse_ops()                      # registers torch.ops.sparse_ops.*
 ```
 
-The loader honors `TORCH_CUDA_ARCH_LIST` (default: the current GPU's
-architecture-specific target, e.g. `10.0a`). It includes D2T for a single
-architecture-specific target of `9.0a` or newer (e.g. `9.0a`, `10.0a`, `10.7a`)
-and rejects mixed lists containing one. Other targets, and GPUs that differ from
-the D2T target, use the einsum + `create_hybrid_sparse_from_dense` fallback.
+The loader builds for the current GPU by default. To build D2T for a specific architecture, set `TORCH_CUDA_ARCH_LIST` to a single target, e.g. `9.0a` for H100 or `10.0a` for B200. Without D2T, the loader falls back to einsum + `create_hybrid_sparse_from_dense`.
 
 ### Pre-built `.so` (no nvcc on the load machine)
 
@@ -27,13 +23,14 @@ cd custom_models/hybrid_modules && python setup.py build
 export SPARSE_OPS_PREBUILT=/path/to/sparse_ops.so
 ```
 
-When `SPARSE_OPS_PREBUILT` is set, the loader skips JIT and calls `torch.ops.load_library()` on the given path.
+The build saves `sparse_ops.so` under `build/<backend>_sm<target>/`. When using `SPARSE_OPS_PREBUILT`, leave `TWELL_BACKEND` unset.
 
 ### Environment variables
 
 | Var | Purpose |
 |---|---|
 | `SPARSE_OPS_PREBUILT` | Full path to a prebuilt `sparse_ops.so`. Skips JIT compilation. |
+| `TWELL_BACKEND` | `auto` (default), `cuda` or `cublasdx`, as in [TwELL inference](../twell_modules/README.md). Set before building. |
 | `TORCH_CUDA_ARCH_LIST` | Standard PyTorch arch list. Default: current GPU, e.g. `10.0a`. |
 
 ## Quick start

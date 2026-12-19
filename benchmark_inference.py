@@ -40,6 +40,8 @@ def parse_args():
         description="Benchmark sparse checkpoints with torch and TwELL inference."
     )
     parser.add_argument("--model-path", type=str, required=True)
+    parser.add_argument("--backend", choices=twell_module.BACKENDS,
+                        help="Override TWELL_BACKEND (default: auto).")
     parser.add_argument("--out-csv", type=str, default=None)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seq-len", type=int, default=2048)
@@ -69,52 +71,6 @@ def configure_twell_cuda_home() -> None:
     )
     cpp_extension.CUDA_HOME = str(preferred_cuda_home)
     twell_module.CUDA_HOME = str(preferred_cuda_home)
-
-
-def patch_twell_cuda_12_1_build() -> None:
-    cuda_home = str(getattr(twell_module, "CUDA_HOME", "") or "")
-    if "12.1" not in cuda_home:
-        return
-
-    def load_ext_with_compat(
-        name=twell_module._DEFAULT_EXT_NAME,
-        algorithms=None,
-        verbose=False,
-    ):
-        selected = twell_module._resolve_algorithms_with_deps(
-            twell_module._validate_algorithms(algorithms or ["twell_d2t"])
-        )
-        sources = [
-            str(twell_module._BASE_DIR / twell_module.ALGORITHM_SPECS[key]["source"])
-            for key in selected
-        ]
-        sources.append(str(twell_module._BASE_DIR / "twell.cpp"))
-
-        cuda_cflags = [
-            "-O3",
-            "--use_fast_math",
-            "--expt-relaxed-constexpr",
-            "--expt-extended-lambda",
-            "-D__NV_ATOMIC_RELAXED=0",
-            "-D__NV_THREAD_SCOPE_BLOCK=2",
-        ]
-
-        extra_ldflags = []
-        if twell_module.CUDA_HOME is not None:
-            extra_ldflags.append(f"-L{Path(twell_module.CUDA_HOME) / 'lib64' / 'stubs'}")
-        extra_ldflags.append("-lcuda")
-
-        return twell_module.load(
-            name=name,
-            sources=sources,
-            extra_cflags=["-O3"],
-            extra_cuda_cflags=cuda_cflags,
-            extra_ldflags=extra_ldflags,
-            verbose=verbose,
-        )
-
-    twell_module.load_ext = load_ext_with_compat
-    twell_module._EXT_CACHE.clear()
 
 
 def resolve_artifact_file(model_path: str, filename: str) -> Path:
@@ -362,6 +318,9 @@ def write_rows(rows: list[dict], out_csv: Path) -> None:
         "device",
         "model_path",
         "state_dict_file",
+        "backend",
+        "gpu_arch",
+        "cuda_version",
         "reps",
         "warmup_reps",
     ]
@@ -479,11 +438,17 @@ def main():
     dtype = parse_dtype(args.dtype)
     device = torch.device(args.device)
     configure_twell_cuda_home()
-    patch_twell_cuda_12_1_build()
     if device.type != "cuda":
         raise RuntimeError("benchmark_inference.py requires --device cuda for TwELL.")
     if not torch.cuda.is_available():
         raise RuntimeError("cuda device requested but cuda is unavailable")
+    if device.index is not None:
+        torch.cuda.set_device(device)
+    if args.backend is not None:
+        os.environ["TWELL_BACKEND"] = args.backend
+    build = twell_module.d2t_build()
+    build.include_dirs()  # Fail before fetching weights if MathDx is missing.
+    print(f"[setup] TwELL backend={build.backend} arch={build.arch} CUDA={torch.version.cuda}", flush=True)
     validate_twell_shape(args.batch_size, args.seq_len)
     if args.measure_energy:
         print("[setup] Energy measurement enabled", flush=True)
@@ -540,6 +505,9 @@ def main():
             "device": str(device),
             "model_path": args.model_path,
             "state_dict_file": str(state_dict_file),
+            "backend": build.backend if implementation_name != "torch" else "torch",
+            "gpu_arch": build.arch,
+            "cuda_version": torch.version.cuda,
             "reps": int(args.reps),
             "warmup_reps": int(args.warmup_reps),
         }

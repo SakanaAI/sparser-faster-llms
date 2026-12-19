@@ -1,6 +1,5 @@
 import abc
 import hashlib
-import os
 import sys
 from typing import Final
 from pathlib import Path
@@ -10,10 +9,7 @@ from torch import nn
 from torch.utils.cpp_extension import CUDA_HOME, load
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mathdx_paths import cublasdx_include_dirs, d2t_target_sm, default_arch_list  # noqa: E402
-
-# Compile for the current GPU's architecture-specific target (e.g. 10.0a) by default.
-os.environ.setdefault("TORCH_CUDA_ARCH_LIST", default_arch_list())
+from twell_backend import BACKENDS, D2TBuild, d2t_build  # noqa: E402
 
 _BASE_DIR = Path(__file__).resolve().parent
 _DEFAULT_EXT_NAME = "twell_prod_ext"
@@ -22,10 +18,7 @@ _SHARED_PACKED_HIDDEN_STATE_SPEC: tuple[str, int, int, int, int] | None = None
 _SUPPORTED_COMPRESSION_FACTORS: Final[set[int]] = {2, 4, 8}
 
 ALGORITHM_SPECS = {
-    "twell_d2t": {
-        "source": "matmul_d2t.cu",
-        "deps": [],
-    },
+    "twell_d2t": {"deps": []},  # Source is selected by D2TBuild.
     "twell_t2d": {
         "source": "matmul_t2d.cu",
         "deps": [],
@@ -60,8 +53,8 @@ def _validate_algorithms(algorithms: list[str]) -> list[str]:
     return selected
 
 
-def _resolve_algorithms_with_deps(selected: list[str]) -> list[str]:
-    """Expands algorithm keys to include their declared dependencies."""
+def _resolve_extension(algorithms: list[str] | None) -> tuple[list[str], D2TBuild | None]:
+    """Resolve dependencies and the D2T backend once for both caching and compilation."""
     resolved: list[str] = []
     seen: set[str] = set()
 
@@ -73,9 +66,10 @@ def _resolve_algorithms_with_deps(selected: list[str]) -> list[str]:
         seen.add(key)
         resolved.append(key)
 
-    for key in selected:
+    for key in _validate_algorithms(algorithms or ["twell_d2t"]):
         add_with_deps(key)
-    return resolved
+    build = d2t_build() if "twell_d2t" in resolved else None
+    return resolved, build
 
 
 def _ext_name_for_algorithms(selected: list[str]) -> str:
@@ -90,10 +84,15 @@ def load_ext(
     verbose: bool = False,
 ):
     """Builds and loads the requested TwELL extension variant."""
-    selected = _resolve_algorithms_with_deps(
-        _validate_algorithms(algorithms or ["twell_d2t"])
-    )
-    sources = [str(_BASE_DIR / ALGORITHM_SPECS[key]["source"]) for key in selected]
+    selected, build = _resolve_extension(algorithms)
+    return _load_ext(name, selected, build, verbose)
+
+
+def _load_ext(name: str, selected: list[str], build: D2TBuild | None, verbose: bool):
+    sources = [
+        str(_BASE_DIR / (build.source if key == "twell_d2t" else ALGORITHM_SPECS[key]["source"]))
+        for key in selected
+    ]
     sources.append(str(_BASE_DIR / "twell.cpp"))
 
     cuda_cflags = [
@@ -102,13 +101,9 @@ def load_ext(
         "--expt-relaxed-constexpr",
         "--expt-extended-lambda",
     ]
-    compile_d2t = "twell_d2t" in selected
-    if compile_d2t:
-        d2t_sm = d2t_target_sm(os.environ.get("TORCH_CUDA_ARCH_LIST", ""))
-        if d2t_sm is None:
-            raise RuntimeError("twell_d2t requires an architecture-specific "
-                               "TORCH_CUDA_ARCH_LIST such as 9.0a, 10.0a or 10.7a")
-        cuda_cflags.append(f"-DTWELL_D2T_SM={d2t_sm}")
+    if build:
+        name = f"{name}_{build.tag}"
+        cuda_cflags.extend(build.nvcc_flags())
     extra_ldflags = []
     if CUDA_HOME is not None:
         extra_ldflags.append(f"-L{Path(CUDA_HOME) / 'lib64' / 'stubs'}")
@@ -119,10 +114,7 @@ def load_ext(
         sources=sources,
         extra_cflags=["-O3"],
         extra_cuda_cflags=cuda_cflags,
-        # cuBLASDx headers, resolved only when a selected source needs them so the
-        # other algorithms build without cuBLASDx. Must go here rather than
-        # as -I in extra_cuda_cflags: see mathdx_paths.cublasdx_include_dirs.
-        extra_include_paths=cublasdx_include_dirs() if compile_d2t else [],
+        extra_include_paths=build.include_dirs() if build else [],
         extra_ldflags=extra_ldflags,
         verbose=verbose,
     )
@@ -136,19 +128,12 @@ def get_ext(
     verbose: bool = False,
 ):
     """Returns a cached extension module for the requested algorithms."""
-    selected = _resolve_algorithms_with_deps(
-        _validate_algorithms(algorithms or ["twell_d2t"])
-    )
-    cache_key = tuple(selected)
-    module = _EXT_CACHE.get(cache_key)
-    if module is None:
-        module = load_ext(
-            name=_ext_name_for_algorithms(selected),
-            algorithms=selected,
-            verbose=verbose,
-        )
-        _EXT_CACHE[cache_key] = module
-    return module
+    selected, build = _resolve_extension(algorithms)
+    cache_key = (build.tag if build else "common", *selected)
+    if cache_key not in _EXT_CACHE:
+        name = _ext_name_for_algorithms(selected)
+        _EXT_CACHE[cache_key] = _load_ext(name, selected, build, verbose)
+    return _EXT_CACHE[cache_key]
 
 
 def _module_for(ext, *, algorithms: list[str]):
