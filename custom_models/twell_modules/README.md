@@ -1,6 +1,6 @@
 # TwELL Kernels
 
-TwELL provides Hopper-optimized sparse feed-forward kernels for LLM MLP blocks.
+TwELL provides sparse feed-forward kernels for LLM MLP blocks on Hopper and newer GPUs (e.g. H100 `sm_90a`, B200 `sm_100a`, Rubin `sm_107a`).
 
 ## Main Python APIs
 
@@ -52,4 +52,3 @@ full fp32 path for the fused gated up/down projection; the default
 
 `TwELLMLP` and `TwELLGatedMLP` also support `inplace=True` to overwrite the input
 activation and reduce memory traffic. 
-

@@ -1,6 +1,6 @@
 # hybrid_modules
 
-Training-time CUDA kernels for sparse gated MLPs (Llama, Qwen) on H100, exposed to PyTorch as `torch.ops.sparse_ops.*`. Activations and weights live in a hybrid ELL + dense-tail format. See `CLAUDE.md` for kernel architecture, `KNOBS.md` for the runtime tuning API.
+Training-time CUDA kernels for sparse gated MLPs (Llama, Qwen) on Hopper and newer GPUs, exposed to PyTorch as `torch.ops.sparse_ops.*`. Activations and weights live in a hybrid ELL + dense-tail format. See `CLAUDE.md` for kernel architecture, `KNOBS.md` for the runtime tuning API.
 
 ## Build / loading
 
@@ -11,7 +11,7 @@ from sparse_ops_loader import load_sparse_ops
 load_sparse_ops()                      # registers torch.ops.sparse_ops.*
 ```
 
-The loader honors `TORCH_CUDA_ARCH_LIST` (default `9.0a`). On non-Hopper targets `matmul_d2t.cu` is dropped from the source list and `wgmma_gemm.cu` self-gates the WGMMA call via `__CUDA_ARCH_LIST__`, so `ff_forward_gated` falls back to einsum + `create_hybrid_sparse_from_dense`.
+The loader builds for the current GPU by default. To build D2T for a specific architecture, set `TORCH_CUDA_ARCH_LIST` to a single target, e.g. `9.0a` for H100 or `10.0a` for B200. Without D2T, the loader falls back to einsum + `create_hybrid_sparse_from_dense`.
 
 ### Pre-built `.so` (no nvcc on the load machine)
 
@@ -23,14 +23,15 @@ cd custom_models/hybrid_modules && python setup.py build
 export SPARSE_OPS_PREBUILT=/path/to/sparse_ops.so
 ```
 
-When `SPARSE_OPS_PREBUILT` is set, the loader skips JIT and calls `torch.ops.load_library()` on the given path.
+The build saves `sparse_ops.so` under `build/<backend>_sm<target>/`. When using `SPARSE_OPS_PREBUILT`, leave `TWELL_BACKEND` unset.
 
 ### Environment variables
 
 | Var | Purpose |
 |---|---|
 | `SPARSE_OPS_PREBUILT` | Full path to a prebuilt `sparse_ops.so`. Skips JIT compilation. |
-| `TORCH_CUDA_ARCH_LIST` | Standard PyTorch arch list. Default `9.0a`. |
+| `TWELL_BACKEND` | `auto` (default), `cuda` or `cublasdx`, as in [TwELL inference](../twell_modules/README.md). Set before building. |
+| `TORCH_CUDA_ARCH_LIST` | Standard PyTorch arch list. Default: current GPU, e.g. `10.0a`. |
 
 ## Quick start
 
