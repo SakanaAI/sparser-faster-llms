@@ -34,7 +34,7 @@ If you want to split the block manually, use:
 
 ## Compression factor and flex kernels
 
-Flex kernels are a variants to the default TwELL kernels that are expected to 
+Flex kernels are variants of the default TwELL kernels that are expected to 
 be ~0.5% more performant in cases of non-uniform sparsity patterns. In terms of
 the overall gated MLP block, the performance difference between flex and 
 non-flex kernels is expected to be less than 0.1% in most cases.
